@@ -9,10 +9,10 @@ export function errorHandler(err, req, res, _next) {
   let message = err.message || 'Internal server error';
   let details = err.details || undefined;
 
-  if (err.name === 'CastError') {
+  if (err.name === 'CastError' || err.code === '22P02') {
     statusCode = 400;
     message = 'Invalid identifier format';
-  } else if (err.code === 11000) {
+  } else if (err.code === 11000 || err.code === '23505') {
     statusCode = 409;
     const duplicateField = Object.keys(err.keyPattern || err.keyValue || {})[0] || 'field';
     message = `An account or record with that ${duplicateField} already exists`;

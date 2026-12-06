@@ -1,34 +1,37 @@
-import { Project } from '../models/Project.js';
-import { Room } from '../models/Room.js';
+import {
+  createProject as insertProject,
+  deleteProjectByIdAndOwner,
+  findProjectByIdAndOwner,
+  findProjectsByOwner,
+  updateProjectByIdAndOwner,
+} from '../repositories/projectRepository.js';
+import { findRoomByCode, persistRoomCode } from '../repositories/roomRepository.js';
 import { AppError } from '../utils/AppError.js';
 import { isRoomMember } from './roomController.js';
 
 export async function createProject(req, res, next) {
   try {
     const { projectName, language, sourceCode, roomId } = req.validatedBody;
-    let roomObjectId = null;
+    let roomRefId = null;
     let roomIdCode = null;
 
     if (roomId) {
-      const room = await Room.findOne({ roomId: roomId.toUpperCase() });
+      const room = await findRoomByCode(roomId);
       if (!room) {
         return next(new AppError('Referenced room not found', 404));
       }
       if (!isRoomMember(room, req.user._id)) {
         return next(new AppError('You are not authorized in the referenced room', 403));
       }
-      roomObjectId = room._id;
+      roomRefId = room.id;
       roomIdCode = room.roomId;
-      room.currentCode = sourceCode;
-      room.language = language;
-      room.lastActivityAt = new Date();
-      await room.save();
+      await persistRoomCode(room.roomId, { currentCode: sourceCode, language });
     }
 
-    const project = await Project.create({
+    const project = await insertProject({
       projectName,
-      owner: req.user._id,
-      room: roomObjectId,
+      ownerId: req.user._id,
+      roomRefId,
       roomIdCode,
       language,
       sourceCode,
@@ -46,7 +49,7 @@ export async function createProject(req, res, next) {
 
 export async function getProjects(req, res, next) {
   try {
-    const projects = await Project.find({ owner: req.user._id }).sort({ updatedAt: -1 });
+    const projects = await findProjectsByOwner(req.user._id);
     return res.status(200).json({
       success: true,
       projects,
@@ -58,11 +61,7 @@ export async function getProjects(req, res, next) {
 
 export async function getProjectById(req, res, next) {
   try {
-    const project = await Project.findOne({
-      _id: req.params.id,
-      owner: req.user._id,
-    });
-
+    const project = await findProjectByIdAndOwner(req.params.id, req.user._id);
     if (!project) {
       return next(new AppError('Project not found', 404));
     }
@@ -78,16 +77,10 @@ export async function getProjectById(req, res, next) {
 
 export async function updateProject(req, res, next) {
   try {
-    const updates = {};
-    const { projectName, language, sourceCode } = req.validatedBody;
-    if (projectName !== undefined) updates.projectName = projectName;
-    if (language !== undefined) updates.language = language;
-    if (sourceCode !== undefined) updates.sourceCode = sourceCode;
-
-    const project = await Project.findOneAndUpdate(
-      { _id: req.params.id, owner: req.user._id },
-      { $set: updates },
-      { new: true, runValidators: true }
+    const project = await updateProjectByIdAndOwner(
+      req.params.id,
+      req.user._id,
+      req.validatedBody
     );
 
     if (!project) {
@@ -106,12 +99,8 @@ export async function updateProject(req, res, next) {
 
 export async function deleteProject(req, res, next) {
   try {
-    const project = await Project.findOneAndDelete({
-      _id: req.params.id,
-      owner: req.user._id,
-    });
-
-    if (!project) {
+    const deletedId = await deleteProjectByIdAndOwner(req.params.id, req.user._id);
+    if (!deletedId) {
       return next(new AppError('Project not found', 404));
     }
 

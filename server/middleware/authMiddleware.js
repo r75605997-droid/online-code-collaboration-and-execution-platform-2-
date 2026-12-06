@@ -1,6 +1,6 @@
 import jwt from 'jsonwebtoken';
 import { env } from '../config/env.js';
-import { User } from '../models/User.js';
+import { findById as findUserById } from '../repositories/userRepository.js';
 import { AppError } from '../utils/AppError.js';
 
 export const TOKEN_COOKIE_NAME = 'codesync_token';
@@ -54,7 +54,7 @@ export async function protect(req, res, next) {
     }
 
     const userId = verifyAuthToken(token);
-    const user = await User.findById(userId);
+    const user = await findUserById(userId);
     if (!user) {
       return next(new AppError('User account no longer exists.', 401));
     }

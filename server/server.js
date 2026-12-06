@@ -5,7 +5,7 @@ import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
 import { Server as SocketIOServer } from 'socket.io';
 import { env } from './config/env.js';
-import { connectDB } from './config/db.js';
+import { connectDB } from './config/supabase.js';
 import { apiLimiter } from './middleware/rateLimitMiddleware.js';
 import { errorHandler, notFoundHandler } from './middleware/errorMiddleware.js';
 import authRoutes from './routes/authRoutes.js';
@@ -16,9 +16,19 @@ import userRoutes from './routes/userRoutes.js';
 import { initializeSocket } from './sockets/socketHandler.js';
 
 const app = express();
+app.set('trust proxy', 1);
 const server = http.createServer(app);
 
-const allowedOrigins = [env.clientUrl, 'http://localhost:5173', 'http://127.0.0.1:5173'];
+const allowedOrigins = [
+  env.clientUrl,
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+  process.env.VERCEL_URL ? `https://${process.env.VERCEL_URL}` : null,
+  process.env.VERCEL_BRANCH_URL ? `https://${process.env.VERCEL_BRANCH_URL}` : null,
+  process.env.VERCEL_PROJECT_PRODUCTION_URL
+    ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`
+    : null,
+].filter(Boolean);
 
 const corsOptions = {
   origin(origin, callback) {
@@ -51,12 +61,24 @@ app.set('io', io);
 initializeSocket(io);
 
 app.get('/api/health', (_req, res) => {
-  res.status(200).json({
-    success: true,
+  res.status(env.configError ? 503 : 200).json({
+    success: !env.configError,
     service: 'CodeSync API',
-    status: 'healthy',
+    status: env.configError ? 'misconfigured' : 'healthy',
+    database: env.supabaseUrl ? 'supabase' : 'unconfigured',
+    ...(env.configError ? { message: env.configError } : {}),
     timestamp: new Date().toISOString(),
   });
+});
+
+app.use('/api', (req, res, next) => {
+  if (env.configError) {
+    return res.status(503).json({
+      success: false,
+      message: env.configError,
+    });
+  }
+  return next();
 });
 
 app.use('/api/auth', authRoutes);
@@ -81,6 +103,9 @@ async function startServer() {
   }
 }
 
-startServer();
+if (!env.isVercel) {
+  startServer();
+}
 
 export { app, server, io };
+export default server;

@@ -54,7 +54,7 @@ CodeSync solves these challenges by unifying real-time CRDT synchronization, Mon
 | **Frontend** | React 18, Vite, Tailwind CSS v4, React Router DOM, Axios, Lucide React, Monaco Editor |
 | **Real-Time** | Socket.IO, Yjs (`Y.Doc`), `y-monaco`, `y-protocols` (Awareness) |
 | **Backend** | Node.js, Express.js, Zod validation, Helmet, CORS, `express-rate-limit` |
-| **Database** | MongoDB, Mongoose ODM |
+| **Database** | Supabase (PostgreSQL) via `@supabase/supabase-js` |
 | **Security** | JWT (`jsonwebtoken`), `bcryptjs`, `httpOnly` cookies |
 | **Execution** | Piston API (configurable `PISTON_API_URL`) with Wandbox / Judge0 CE sandbox fallback |
 
@@ -74,11 +74,13 @@ CodeSync solves these challenges by unifying real-time CRDT synchronization, Mon
                                            |                                                             |
                                            v                                                             v
                               +-------------------------+                                  +---------------------------+
-                              |   MongoDB (Mongoose)    |                                  | External Execution API    |
-                              |   - Users               |                                  | - Piston / Wandbox /      |
-                              |   - Rooms               |                                  |   Judge0 CE Sandboxes     |
-                              |   - Projects            |                                  +---------------------------+
-                              |   - Messages            |
+                              |  Supabase PostgreSQL    |                                  | External Execution API    |
+                              |   - public.users        |                                  | - Piston / Wandbox /      |
+                              |   - public.rooms        |                                  |   Judge0 CE Sandboxes     |
+                              |   - public.room_        |                                  +---------------------------+
+                              |     participants        |
+                              |   - public.projects     |
+                              |   - public.messages     |
                               +-------------------------+
 ```
 
@@ -162,7 +164,8 @@ cp .env.example .env
 
 Required and optional variables:
 - `PORT=5000`
-- `MONGODB_URI=mongodb://127.0.0.1:27017/codesync`
+- `SUPABASE_URL=https://your-project-ref.supabase.co`
+- `SUPABASE_SERVICE_ROLE_KEY=your_supabase_secret_or_service_role_key`
 - `JWT_SECRET=your_strong_random_secret_at_least_16_chars`
 - `CLIENT_URL=http://localhost:5173`
 - `PISTON_API_URL=https://emkc.org/api/v2/piston/execute`
@@ -194,11 +197,11 @@ npm run dev
 
 ---
 
-## 13. MongoDB Connection
+## 13. Supabase Database Connection
 
-- **Local MongoDB:** Ensure MongoDB service is running on `127.0.0.1:27017` and set `MONGODB_URI=mongodb://127.0.0.1:27017/codesync`.
-- **MongoDB Atlas:** Create a free cluster in MongoDB Atlas, whitelist your IP, and set:
-  `MONGODB_URI=mongodb+srv://<username>:<password>@<cluster>.mongodb.net/codesync?retryWrites=true&w=majority`
+1. Open your Supabase project (`https://supabase.com/dashboard/project/kmuyokknwwqqbuqkrwyn/settings/api-keys`).
+2. Copy the **Project URL** (`SUPABASE_URL`) and the server-side **Secret key** (`sb_secret_...` or `service_role` key) into `.env` as `SUPABASE_SERVICE_ROLE_KEY`.
+3. The PostgreSQL schema migration is located in `supabase/migrations/20261207000000_init_codesync_schema.sql` (`users`, `rooms`, `room_participants`, `projects`, `messages` with RLS enabled and foreign-key indexes).
 
 ---
 

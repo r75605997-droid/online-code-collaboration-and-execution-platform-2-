@@ -1,7 +1,11 @@
 import * as Y from 'yjs';
-import { Room } from '../models/Room.js';
-import { Message } from '../models/Message.js';
-import { User } from '../models/User.js';
+import { findById as findUserById } from '../repositories/userRepository.js';
+import {
+  findRoomByCode,
+  persistRoomCode,
+  touchRoomActivity,
+} from '../repositories/roomRepository.js';
+import { createMessage } from '../repositories/messageRepository.js';
 import { TOKEN_COOKIE_NAME, verifyAuthToken } from '../middleware/authMiddleware.js';
 import { isRoomMember } from '../controllers/roomController.js';
 import { getStarterCode, SUPPORTED_LANGUAGES } from '../utils/starterCode.js';
@@ -64,16 +68,10 @@ function getUniqueOnlineUsers(roomState) {
 async function flushRoomCodeToDb(roomCode, roomState) {
   try {
     const codeText = roomState.doc.getText('monaco').toString();
-    await Room.updateOne(
-      { roomId: roomCode },
-      {
-        $set: {
-          currentCode: codeText,
-          language: roomState.language,
-          lastActivityAt: new Date(),
-        },
-      }
-    );
+    await persistRoomCode(roomCode, {
+      currentCode: codeText,
+      language: roomState.language,
+    });
   } catch (err) {
     console.error(`[Socket] Failed to persist room ${roomCode} code:`, err.message);
   }
@@ -107,12 +105,12 @@ export function initializeSocket(io) {
       }
 
       const userId = verifyAuthToken(token);
-      const user = await User.findById(userId);
+      const user = await findUserById(userId);
       if (!user) {
         return next(new Error('Authenticated user not found'));
       }
 
-      socket.user = user.toSafeObject();
+      socket.user = user;
       socket.data.joinedRooms = new Set();
       return next();
     } catch {
@@ -173,7 +171,7 @@ export function initializeSocket(io) {
           return callback?.({ ok: false, message: 'Room ID is required' });
         }
 
-        const room = await Room.findOne({ roomId: code, status: 'active' });
+        const room = await findRoomByCode(code, { activeOnly: true });
         if (!room) {
           return callback?.({ ok: false, message: 'Room not found' });
         }
@@ -401,25 +399,18 @@ export function initializeSocket(io) {
           return callback?.({ ok: false, message: 'Message must be 1 to 2000 characters' });
         }
 
-        const room = await Room.findOne({ roomId: code, status: 'active' });
+        const room = await findRoomByCode(code, { activeOnly: true });
         if (!room || !isRoomMember(room, userId)) {
           return callback?.({ ok: false, message: 'Unauthorized room chat access' });
         }
 
-        const created = await Message.create({
-          room: room._id,
-          sender: userId,
+        const populated = await createMessage({
+          roomDbId: room.id,
+          senderId: userId,
           message: trimmed,
-          timestamp: new Date(),
         });
 
-        room.lastActivityAt = new Date();
-        await room.save();
-
-        const populated = await Message.findById(created._id).populate(
-          'sender',
-          'fullName username avatar'
-        );
+        await touchRoomActivity(room.id);
 
         io.to(code).emit('new-message', populated);
         return callback?.({ ok: true, message: populated });

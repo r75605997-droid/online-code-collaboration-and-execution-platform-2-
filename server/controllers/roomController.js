@@ -1,7 +1,19 @@
 import crypto from 'crypto';
-import { Room } from '../models/Room.js';
-import { Project } from '../models/Project.js';
-import { Message } from '../models/Message.js';
+import {
+  addParticipantIfMissing,
+  createRoomWithHost,
+  findActiveRoomsForUser,
+  findRoomByCode,
+  removeParticipantByHost,
+  removeUserFromRoom,
+  roomExistsByCode,
+  updateRoomByCode,
+} from '../repositories/roomRepository.js';
+import {
+  countProjectsByOwner,
+  findProjectsByOwner,
+} from '../repositories/projectRepository.js';
+import { findRecentMessagesBySender } from '../repositories/messageRepository.js';
 import { AppError } from '../utils/AppError.js';
 import { getStarterCode } from '../utils/starterCode.js';
 
@@ -14,7 +26,7 @@ async function generateUniqueRoomId() {
     for (let i = 0; i < 6; i += 1) {
       code += ROOM_CHARS[bytes[i] % ROOM_CHARS.length];
     }
-    const exists = await Room.exists({ roomId: code });
+    const exists = await roomExistsByCode(code);
     if (!exists) return code;
   }
   throw new AppError('Could not generate a unique room ID. Please try again.', 500);
@@ -22,14 +34,10 @@ async function generateUniqueRoomId() {
 
 export function isRoomMember(room, userId) {
   const uid = String(userId);
-  if (String(room.host?._id || room.host) === uid) return true;
-  return room.participants.some((p) => String(p.user?._id || p.user) === uid);
-}
-
-function populateRoomQuery(query) {
-  return query
-    .populate('host', 'fullName username email avatar')
-    .populate('participants.user', 'fullName username email avatar');
+  if (String(room.host?._id || room.host?.id || room.host) === uid) return true;
+  return (room.participants || []).some(
+    (p) => String(p.user?._id || p.user?.id || p.user) === uid
+  );
 }
 
 export async function createRoom(req, res, next) {
@@ -37,28 +45,18 @@ export async function createRoom(req, res, next) {
     const { roomName, language } = req.validatedBody;
     const roomId = await generateUniqueRoomId();
 
-    const room = await Room.create({
+    const room = await createRoomWithHost({
       roomId,
       roomName,
-      host: req.user._id,
+      hostId: req.user._id,
       language,
       currentCode: getStarterCode(language),
-      participants: [
-        {
-          user: req.user._id,
-          role: 'host',
-          joinedAt: new Date(),
-        },
-      ],
-      lastActivityAt: new Date(),
     });
-
-    const populated = await populateRoomQuery(Room.findById(room._id));
 
     return res.status(201).json({
       success: true,
       message: 'Room created successfully',
-      room: populated,
+      room,
     });
   } catch (error) {
     return next(error);
@@ -69,24 +67,19 @@ export async function getRooms(req, res, next) {
   try {
     const userId = req.user._id;
 
-    const rooms = await populateRoomQuery(
-      Room.find({
-        $or: [{ host: userId }, { 'participants.user': userId }],
-        status: 'active',
-      }).sort({ lastActivityAt: -1, updatedAt: -1 })
-    );
-
-    const [savedProjectsCount, recentProjects, recentMessages] = await Promise.all([
-      Project.countDocuments({ owner: userId }),
-      Project.find({ owner: userId }).sort({ updatedAt: -1 }).limit(5).select('projectName language updatedAt roomIdCode'),
-      Message.find({ sender: userId })
-        .sort({ timestamp: -1 })
-        .limit(5)
-        .populate('room', 'roomId roomName'),
+    const [rooms, savedProjectsCount, recentProjects, recentMessages] = await Promise.all([
+      findActiveRoomsForUser(userId),
+      countProjectsByOwner(userId),
+      findProjectsByOwner(userId, { limit: 5 }),
+      findRecentMessagesBySender(userId, 5),
     ]);
 
-    const totalCreated = rooms.filter((r) => String(r.host?._id || r.host) === String(userId)).length;
-    const totalJoined = rooms.filter((r) => String(r.host?._id || r.host) !== String(userId)).length;
+    const totalCreated = rooms.filter(
+      (r) => String(r.host?._id || r.host) === String(userId)
+    ).length;
+    const totalJoined = rooms.filter(
+      (r) => String(r.host?._id || r.host) !== String(userId)
+    ).length;
 
     const recentActivities = [
       ...rooms.slice(0, 5).map((r) => ({
@@ -142,14 +135,16 @@ export async function getRooms(req, res, next) {
 export async function getRoomById(req, res, next) {
   try {
     const code = String(req.params.roomId || '').trim().toUpperCase();
-    const room = await populateRoomQuery(Room.findOne({ roomId: code }));
+    const room = await findRoomByCode(code);
 
     if (!room) {
       return next(new AppError('Room not found. Check the Room ID and try again.', 404));
     }
 
     if (!isRoomMember(room, req.user._id)) {
-      return next(new AppError('Access denied. Please join this room with its Room ID first.', 403));
+      return next(
+        new AppError('Access denied. Please join this room with its Room ID first.', 403)
+      );
     }
 
     return res.status(200).json({
@@ -164,29 +159,20 @@ export async function getRoomById(req, res, next) {
 export async function joinRoom(req, res, next) {
   try {
     const { roomId } = req.validatedBody;
-    const room = await Room.findOne({ roomId: roomId.toUpperCase(), status: 'active' });
+    const room = await findRoomByCode(roomId, { activeOnly: true });
 
     if (!room) {
       return next(new AppError('Invalid Room ID or room is no longer active.', 404));
     }
 
     const alreadyMember = isRoomMember(room, req.user._id);
-    if (!alreadyMember) {
-      room.participants.push({
-        user: req.user._id,
-        role: 'member',
-        joinedAt: new Date(),
-      });
-    }
-    room.lastActivityAt = new Date();
-    await room.save();
-
-    const populated = await populateRoomQuery(Room.findById(room._id));
+    await addParticipantIfMissing(room.id, req.user._id);
+    const updatedRoom = await findRoomByCode(room.roomId);
 
     return res.status(200).json({
       success: true,
       message: alreadyMember ? 'Returned to room' : 'Joined room successfully',
-      room: populated,
+      room: updatedRoom,
     });
   } catch (error) {
     return next(error);
@@ -196,7 +182,7 @@ export async function joinRoom(req, res, next) {
 export async function leaveRoom(req, res, next) {
   try {
     const code = String(req.params.roomId || '').trim().toUpperCase();
-    const room = await Room.findOne({ roomId: code });
+    const room = await findRoomByCode(code);
 
     if (!room) {
       return next(new AppError('Room not found', 404));
@@ -206,20 +192,7 @@ export async function leaveRoom(req, res, next) {
       return next(new AppError('You are not a member of this room', 403));
     }
 
-    const uid = String(req.user._id);
-    room.participants = room.participants.filter((p) => String(p.user) !== uid);
-
-    if (String(room.host) === uid) {
-      if (room.participants.length > 0) {
-        room.host = room.participants[0].user;
-        room.participants[0].role = 'host';
-      } else {
-        room.status = 'archived';
-      }
-    }
-
-    room.lastActivityAt = new Date();
-    await room.save();
+    await removeUserFromRoom(room, req.user._id);
 
     return res.status(200).json({
       success: true,
@@ -233,29 +206,22 @@ export async function leaveRoom(req, res, next) {
 export async function updateRoom(req, res, next) {
   try {
     const code = String(req.params.roomId || '').trim().toUpperCase();
-    const room = await Room.findOne({ roomId: code });
+    const room = await findRoomByCode(code);
 
     if (!room) {
       return next(new AppError('Room not found', 404));
     }
 
-    if (String(room.host) !== String(req.user._id)) {
+    if (String(room.host?._id || room.host) !== String(req.user._id)) {
       return next(new AppError('Only the room host can update room settings', 403));
     }
 
-    const { roomName, language, status } = req.validatedBody;
-    if (roomName !== undefined) room.roomName = roomName;
-    if (language !== undefined) room.language = language;
-    if (status !== undefined) room.status = status;
-    room.lastActivityAt = new Date();
-    await room.save();
-
-    const populated = await populateRoomQuery(Room.findById(room._id));
+    const updated = await updateRoomByCode(code, req.validatedBody);
 
     return res.status(200).json({
       success: true,
       message: 'Room settings updated',
-      room: populated,
+      room: updated,
     });
   } catch (error) {
     return next(error);
@@ -266,30 +232,28 @@ export async function removeParticipant(req, res, next) {
   try {
     const code = String(req.params.roomId || '').trim().toUpperCase();
     const targetUserId = String(req.params.userId || '').trim();
-    const room = await Room.findOne({ roomId: code });
+    const room = await findRoomByCode(code);
 
     if (!room) {
       return next(new AppError('Room not found', 404));
     }
 
-    if (String(room.host) !== String(req.user._id)) {
+    const hostId = String(room.host?._id || room.host);
+    if (hostId !== String(req.user._id)) {
       return next(new AppError('Only the room host can remove participants', 403));
     }
 
-    if (targetUserId === String(room.host)) {
+    if (targetUserId === hostId) {
       return next(new AppError('The host cannot be removed from the room', 400));
     }
 
-    room.participants = room.participants.filter((p) => String(p.user) !== targetUserId);
-    room.lastActivityAt = new Date();
-    await room.save();
-
-    const populated = await populateRoomQuery(Room.findById(room._id));
+    await removeParticipantByHost(room.id, targetUserId);
+    const updated = await findRoomByCode(code);
 
     return res.status(200).json({
       success: true,
       message: 'Participant removed from room',
-      room: populated,
+      room: updated,
     });
   } catch (error) {
     return next(error);

@@ -8,7 +8,7 @@ export function createSocketConnection() {
   return io(socketUrl, {
     auth: token ? { token } : undefined,
     withCredentials: true,
-    transports: ['websocket', 'polling'],
+    transports: import.meta.env.PROD ? ['websocket'] : ['websocket', 'polling'],
     reconnection: true,
     reconnectionAttempts: 10,
     reconnectionDelay: 1000,

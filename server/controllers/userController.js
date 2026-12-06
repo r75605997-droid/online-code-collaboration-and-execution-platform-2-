@@ -1,25 +1,32 @@
 import bcrypt from 'bcryptjs';
-import { User, buildDefaultAvatar } from '../models/User.js';
-import { Room } from '../models/Room.js';
-import { Project } from '../models/Project.js';
+import {
+  buildDefaultAvatar,
+  findById as findUserById,
+  findByIdWithPassword,
+  updateUserById,
+} from '../repositories/userRepository.js';
+import { findActiveRoomsForUser } from '../repositories/roomRepository.js';
+import { findProjectsByOwner } from '../repositories/projectRepository.js';
 import { AppError } from '../utils/AppError.js';
 
 export async function getProfile(req, res, next) {
   try {
     const userId = req.user._id;
-    const [createdRooms, joinedRooms, savedProjects] = await Promise.all([
-      Room.find({ host: userId, status: 'active' }).sort({ updatedAt: -1 }),
-      Room.find({
-        'participants.user': userId,
-        host: { $ne: userId },
-        status: 'active',
-      }).sort({ updatedAt: -1 }),
-      Project.find({ owner: userId }).sort({ updatedAt: -1 }),
+    const [allRooms, savedProjects] = await Promise.all([
+      findActiveRoomsForUser(userId),
+      findProjectsByOwner(userId),
     ]);
+
+    const createdRooms = allRooms.filter(
+      (r) => String(r.host?._id || r.host) === String(userId)
+    );
+    const joinedRooms = allRooms.filter(
+      (r) => String(r.host?._id || r.host) !== String(userId)
+    );
 
     return res.status(200).json({
       success: true,
-      user: req.user.toSafeObject(),
+      user: req.user,
       createdRooms,
       joinedRooms,
       savedProjects,
@@ -32,36 +39,37 @@ export async function getProfile(req, res, next) {
 export async function updateProfile(req, res, next) {
   try {
     const { fullName, bio, preferredLanguage, avatar } = req.validatedBody;
-    const user = await User.findById(req.user._id);
+    const user = await findUserById(req.user._id);
 
     if (!user) {
       return next(new AppError('User not found', 404));
     }
 
+    const updates = {};
     if (fullName !== undefined) {
       const usingGeneratedAvatar = !user.avatar || user.avatar.startsWith('data:image/svg+xml');
-      user.fullName = fullName;
+      updates.fullName = fullName;
       if (usingGeneratedAvatar && avatar === undefined) {
-        user.avatar = buildDefaultAvatar(fullName);
+        updates.avatar = buildDefaultAvatar(fullName);
       }
     }
 
-    if (bio !== undefined) user.bio = bio;
-    if (preferredLanguage !== undefined) user.preferredLanguage = preferredLanguage;
+    if (bio !== undefined) updates.bio = bio;
+    if (preferredLanguage !== undefined) updates.preferredLanguage = preferredLanguage;
     if (avatar !== undefined) {
       if (avatar.startsWith('data:image/') || avatar.startsWith('https://') || avatar === '') {
-        user.avatar = avatar || buildDefaultAvatar(user.fullName);
+        updates.avatar = avatar || buildDefaultAvatar(fullName || user.fullName);
       } else {
         return next(new AppError('Avatar must be a valid HTTPS URL or image data URI', 400));
       }
     }
 
-    await user.save();
+    const updatedUser = await updateUserById(user.id, updates);
 
     return res.status(200).json({
       success: true,
       message: 'Profile updated successfully',
-      user: user.toSafeObject(),
+      user: updatedUser,
     });
   } catch (error) {
     return next(error);
@@ -71,7 +79,7 @@ export async function updateProfile(req, res, next) {
 export async function changePassword(req, res, next) {
   try {
     const { currentPassword, newPassword } = req.validatedBody;
-    const user = await User.findById(req.user._id).select('+passwordHash');
+    const user = await findByIdWithPassword(req.user._id);
 
     if (!user) {
       return next(new AppError('User not found', 404));
@@ -82,8 +90,8 @@ export async function changePassword(req, res, next) {
       return next(new AppError('Current password is incorrect', 401));
     }
 
-    user.passwordHash = await bcrypt.hash(newPassword, 12);
-    await user.save();
+    const passwordHash = await bcrypt.hash(newPassword, 12);
+    await updateUserById(user.id, { passwordHash });
 
     return res.status(200).json({
       success: true,

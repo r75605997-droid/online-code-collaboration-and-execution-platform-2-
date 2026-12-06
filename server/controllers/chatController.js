@@ -1,12 +1,12 @@
-import { Message } from '../models/Message.js';
-import { Room } from '../models/Room.js';
+import { createMessage, findMessagesByRoom } from '../repositories/messageRepository.js';
+import { findRoomByCode, touchRoomActivity } from '../repositories/roomRepository.js';
 import { AppError } from '../utils/AppError.js';
 import { isRoomMember } from './roomController.js';
 
 export async function getMessages(req, res, next) {
   try {
     const code = String(req.params.roomId || '').trim().toUpperCase();
-    const room = await Room.findOne({ roomId: code });
+    const room = await findRoomByCode(code);
 
     if (!room) {
       return next(new AppError('Room not found', 404));
@@ -16,10 +16,7 @@ export async function getMessages(req, res, next) {
       return next(new AppError('Access denied to room messages', 403));
     }
 
-    const messages = await Message.find({ room: room._id })
-      .sort({ timestamp: 1 })
-      .limit(150)
-      .populate('sender', 'fullName username avatar');
+    const messages = await findMessagesByRoom(room.id, 150);
 
     return res.status(200).json({
       success: true,
@@ -33,7 +30,7 @@ export async function getMessages(req, res, next) {
 export async function postMessage(req, res, next) {
   try {
     const code = String(req.params.roomId || '').trim().toUpperCase();
-    const room = await Room.findOne({ roomId: code });
+    const room = await findRoomByCode(code);
 
     if (!room) {
       return next(new AppError('Room not found', 404));
@@ -43,20 +40,13 @@ export async function postMessage(req, res, next) {
       return next(new AppError('Access denied to post in this room', 403));
     }
 
-    const created = await Message.create({
-      room: room._id,
-      sender: req.user._id,
+    const populated = await createMessage({
+      roomDbId: room.id,
+      senderId: req.user._id,
       message: req.validatedBody.message,
-      timestamp: new Date(),
     });
 
-    room.lastActivityAt = new Date();
-    await room.save();
-
-    const populated = await Message.findById(created._id).populate(
-      'sender',
-      'fullName username avatar'
-    );
+    await touchRoomActivity(room.id);
 
     const io = req.app.get('io');
     if (io) {
