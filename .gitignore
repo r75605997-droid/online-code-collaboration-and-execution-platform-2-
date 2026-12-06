@@ -26,3 +26,4 @@ Thumbs.db
 # Local test/db artifacts
 *.tmp
 mongodb-data/
+.vercel/
