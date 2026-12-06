@@ -1,0 +1,105 @@
+@import "tailwindcss";
+
+:root {
+  --cs-primary: #7c3aed;
+  --cs-primary-dark: #5b21b6;
+  --cs-secondary: #ede9fe;
+  --cs-accent: #06b6d4;
+  --cs-bg: #f8f7fc;
+  --cs-surface: #ffffff;
+  --cs-text: #181826;
+  --cs-muted: #5b5b73;
+  --cs-border: #e5e1f5;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  }
+
+  code,
+  pre,
+  .font-mono {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+}
+
+.cs-gradient-text {
+  background: linear-gradient(135deg, #6d28d9 0%, #7c3aed 45%, #06b6d4 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.cs-gradient-bg {
+  background: linear-gradient(135deg, #6d28d9 0%, #7c3aed 55%, #0891b2 100%);
+}
+
+.cs-soft-grid {
+  background-image: radial-gradient(rgba(124, 58, 237, 0.12) 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+@keyframes cs-float {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-6px);
+  }
+}
+
+.cs-float {
+  animation: cs-float 5s ease-in-out infinite;
+}
+
+/* Yjs Remote Collaborative Cursor Styling */
+.yRemoteSelection {
+  background-color: rgba(124, 58, 237, 0.24);
+}
+
+.yRemoteSelectionHead {
+  position: absolute;
+  border-left: 2px solid #06b6d4;
+  border-top: 2px solid #06b6d4;
+  border-bottom: 2px solid #06b6d4;
+  height: 100%;
+  box-sizing: border-box;
+}
+
+.yRemoteSelectionHead::after {
+  position: absolute;
+  content: 'Collaborator';
+  top: -18px;
+  left: -2px;
+  background: #06b6d4;
+  color: #0f172a;
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 4px 4px 4px 0;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 20;
+}
+
+/* Custom sleek scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(124, 58, 237, 0.25);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(124, 58, 237, 0.45);
+}
