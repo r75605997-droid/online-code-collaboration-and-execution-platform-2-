@@ -1,0 +1,52 @@
+name: CodeSync CI & Deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install server dependencies & check syntax
+        run: |
+          npm --prefix server ci
+          for f in $(find server -name '*.js' -not -path 'server/node_modules/*'); do
+            node --check "$f"
+          done
+
+      - name: Install client dependencies & build
+        run: |
+          npm --prefix client ci
+          npm --prefix client run build
+
+  deploy-vercel:
+    needs: verify
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    env:
+      VERCEL_ORG_ID: team_DLR8oMGBayTf6nXNlVRobDvw
+      VERCEL_PROJECT_ID: prj_BZNa92Z7GUgVS8pU2CHRbgcfk8Jg
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Deploy to Vercel (when VERCEL_TOKEN secret is configured)
+        if: ${{ secrets.VERCEL_TOKEN != '' }}
+        env:
+          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
+        run: |
+          npm install -g vercel
+          vercel pull --yes --environment=production
+          vercel build --prod
+          vercel deploy --prebuilt --prod
